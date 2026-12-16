@@ -1,48 +1,58 @@
-local WORKER_URL = "https://rivals-studio-proxy.julo1847-rivals.workers.dev"
-local ACCESS_KEY = "rivals-studio-2026"
+local REPO_RAW = "https://raw.githubusercontent.com/juloton1847-bot/rivals-private/main"
+local CACHE_DIR = "rivals_gui_cache"
 
-local function urlEncode(s)
-    return (tostring(s or ""):gsub("([^%w%-_%.~])", function(c)
-        return string.format("%%%02X", string.byte(c))
-    end))
-end
-
-local function getDeviceHwid()
-    if type(gethwid) == "function" then
-        local ok, hw = pcall(gethwid)
-        if ok and type(hw) == "string" and #hw > 0 then return hw end
-    end
-    return ""
+local function httpGet(url)
+    local body = (type(httpget) == "function") and httpget(url) or game:HttpGet(url)
+    assert(type(body) == "string" and #body > 8 and not body:find("^404:"), "Download failed: " .. url)
+    return body
 end
 
 local function fetchFile(relPath)
-    if WORKER_URL ~= "" then
-        local base = WORKER_URL:gsub("/+$", "")
-        local url = base .. "/?file=" .. urlEncode(relPath)
-            .. "&key=" .. urlEncode(ACCESS_KEY)
-            .. "&hwid=" .. urlEncode(getDeviceHwid())
-        local body = (type(httpget) == "function") and httpget(url) or game:HttpGet(url)
-        assert(type(body) == "string" and #body > 8 and body ~= "Forbidden" and body ~= "Not Found",
-            "Access denied or file unavailable: " .. tostring(relPath))
-        return body
-    end
-    for _, prefix in ipairs({"rivals_studio/repo_dist/", "rivals_studio/repo/", "rivals_studio/"}) do
-        local p = prefix .. relPath
+    local clean = tostring(relPath or ""):gsub("^/+", "")
+    local cachePath = CACHE_DIR .. "/mod_" .. clean:gsub("[^%w%-_%.]", "_")
+
+    for _, prefix in ipairs({"rivals_studio/repo_dist/", "rivals_studio/repo/"}) do
+        local p = prefix .. clean
         local okHas, has = pcall(isfile, p)
         if okHas and has then
             local okR, body = pcall(readfile, p)
             if okR and type(body) == "string" and #body > 8 then return body end
         end
     end
-    error("Could not load " .. tostring(relPath) .. " (set WORKER_URL or copy rivals_studio/ into Matcha workspace).")
+
+
+    if clean:sub(1, 5) == "data/" and clean ~= "data/offsets.json" then
+        local okHas, has = pcall(isfile, cachePath)
+        if okHas and has then
+            local okR, cached = pcall(readfile, cachePath)
+            if okR and type(cached) == "string" and #cached > 8 then return cached end
+        end
+    end
+
+
+    local ok, body = pcall(httpGet, REPO_RAW .. "/" .. clean)
+    if ok and type(body) == "string" and #body > 8 then
+        pcall(makefolder, CACHE_DIR)
+        pcall(writefile, cachePath, body)
+        return body
+    end
+
+
+    local okHas, has = pcall(isfile, cachePath)
+    if okHas and has then
+        local okR, cached = pcall(readfile, cachePath)
+        if okR and type(cached) == "string" and #cached > 8 then return cached end
+    end
+
+    error("Could not fetch " .. clean .. " (" .. tostring(body) .. ")")
 end
 
 _G.__RIVALS_FETCH = fetchFile
 
 local okLoad, src = pcall(fetchFile, "ui.lua")
 if not okLoad then
-    warn("[Rivals Loader] " .. tostring(src))
-    if type(notify) == "function" then pcall(notify, tostring(src), "Rivals Loader", 5) end
+    warn("[Rivals Studio] " .. tostring(src))
+    if type(notify) == "function" then pcall(notify, tostring(src), "Rivals Studio", 5) end
     return
 end
 
